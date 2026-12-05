@@ -125,6 +125,11 @@ goes straight to Ghost, so the only manual step is review and publish.
   Commodity Flow & YTD, and YTD Exports by Corridor. Tables use a single
   palette (one dark-navy brand colour, light-slate group headers, green/red text for changes), and all volumes are in KMT.
   Ghost receives the same body without the print `<style>` wrapper.
+- `weekly_pulse_report.pdf` is the same report printed to one A4 page by headless Chrome or Edge,
+  written on every run. If no browser is found it is skipped with a warning; set `WEEKLY_PULSE_BROWSER`
+  to point at one.
+- `weekly_pulse_report.png` is a 2x-resolution image of the same report (trimmed to the content),
+  for posting on X/Twitter and other social channels. It uses the same browser.
 - A Ghost **draft** post is created through the Admin API. The PNG is uploaded as the `feature_image`.
 
 **Rules of note.** Corn and Soybeans are Eastern commodities, so delivery commentary is

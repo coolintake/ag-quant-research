@@ -126,6 +126,8 @@ CAPACITY_PATH = Path(os.environ.get("CGC_CAPACITY_FILE", _resolve_capacity_path(
 OUTPUT_DIR = SCRIPT_DIR / "Outputs" / "weekly_pulse"
 CHART_PATH = OUTPUT_DIR / "export_pacing_chart.png"
 HTML_OUTPUT_PATH = OUTPUT_DIR / "weekly_pulse_report.html"
+PDF_OUTPUT_PATH = OUTPUT_DIR / "weekly_pulse_report.pdf"
+PNG_OUTPUT_PATH = OUTPUT_DIR / "weekly_pulse_report.png"
 JSON_PAYLOAD_PATH = OUTPUT_DIR / "weekly_pulse_payload.json"
 TEMPLATE_DIR = SCRIPT_DIR / "templates"
 TEMPLATE_NAME = "weekly_pulse_template.html.j2"
@@ -1100,6 +1102,98 @@ def render_document_html(fragment: str, title: str) -> str:
     return DOCUMENT_SHELL.format(title=escape(title), body=fragment)
 
 
+# Chromium-based browsers that can print the HTML to PDF headlessly, honouring
+# the shell's @page A4 rules. WEEKLY_PULSE_BROWSER overrides the search.
+_BROWSER_CANDIDATES = [
+    r"C:\Program Files\Google\Chrome\Application\chrome.exe",
+    r"C:\Program Files (x86)\Google\Chrome\Application\chrome.exe",
+    r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe",
+    r"C:\Program Files\Microsoft\Edge\Application\msedge.exe",
+    "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+    "google-chrome", "chromium", "chromium-browser", "chrome", "msedge",
+]
+
+
+def _find_browser() -> Optional[str]:
+    import shutil
+    for cand in [os.environ.get("WEEKLY_PULSE_BROWSER")] + _BROWSER_CANDIDATES:
+        if cand and (Path(cand).is_file() or shutil.which(cand)):
+            return shutil.which(cand) or cand
+    return None
+
+
+def _headless_render(html_path: Path, out_path: Path, flags: list[str], label: str) -> Optional[Path]:
+    """Run headless Chrome / Edge on the standalone report to produce `out_path`.
+    Returns None with a warning (never fails the run) if no browser is found
+    or nothing was written."""
+    import subprocess
+    import tempfile
+    browser = _find_browser()
+    if browser is None:
+        log.warning(f"No Chrome/Edge found for {label} export; set WEEKLY_PULSE_BROWSER. Skipping {label}.")
+        return None
+    out_path.unlink(missing_ok=True)
+    # A throwaway profile makes the browser run (and exit) as its own process
+    # instead of handing off to an already-open window.
+    with tempfile.TemporaryDirectory() as profile:
+        cmd = [browser, "--headless", "--disable-gpu", "--hide-scrollbars",
+               f"--user-data-dir={profile}", *flags, Path(html_path).resolve().as_uri()]
+        try:
+            subprocess.run(cmd, check=False, timeout=120, capture_output=True)
+        except subprocess.TimeoutExpired:
+            log.warning(f"{label} export timed out; skipping {label}.")
+            return None
+    if not out_path.exists() or out_path.stat().st_size == 0:
+        log.warning(f"{label} export produced no file ({browser}); skipping {label}.")
+        return None
+    return out_path
+
+
+# Social image: rendered at the report's screen width (720px content + 8px
+# body padding each side) at 2x pixel density so text stays sharp when
+# Twitter/X downsizes it. The tall viewport is trimmed back to the content.
+PNG_WIDTH_PX: int = 736
+PNG_VIEWPORT_HEIGHT_PX: int = 2400
+PNG_SCALE: int = 2
+PNG_MARGIN_PX: int = 16          # white border kept below the footer (in output pixels)
+
+
+def export_png(html_path: Path, png_path: Path) -> Optional[Path]:
+    """Screenshot the report as a PNG for social posts, trimmed to its content."""
+    out = _headless_render(html_path, png_path, [
+        f"--window-size={PNG_WIDTH_PX},{PNG_VIEWPORT_HEIGHT_PX}",
+        f"--force-device-scale-factor={PNG_SCALE}",
+        f"--screenshot={png_path}",
+    ], "PNG")
+    if out is None:
+        return None
+    from PIL import Image, ImageChops
+    with Image.open(png_path) as img:
+        rgb = img.convert("RGB")
+    # Bounding box of everything that isn't page-white; keep the full width.
+    bbox = ImageChops.difference(rgb, Image.new("RGB", rgb.size, (255, 255, 255))).getbbox()
+    if bbox:
+        bottom = min(rgb.height, bbox[3] + PNG_MARGIN_PX)
+        if bottom >= rgb.height:
+            log.warning("PNG report reaches the bottom of the viewport -- raise PNG_VIEWPORT_HEIGHT_PX.")
+        rgb = rgb.crop((0, 0, rgb.width, bottom))
+    rgb.save(png_path, optimize=True)
+    log.info(f"PNG report written -> {png_path} ({rgb.width}x{rgb.height})")
+    return png_path
+
+
+def export_pdf(html_path: Path, pdf_path: Path) -> Optional[Path]:
+    """Print the standalone report to a one-page A4 PDF (the shell's @page rules)."""
+    out = _headless_render(html_path, pdf_path, ["--no-pdf-header-footer", f"--print-to-pdf={pdf_path}"], "PDF")
+    if out is None:
+        return None
+    pages = len(re.findall(rb"/Type\s*/Page\b(?!s)", pdf_path.read_bytes()))
+    if pages != 1:
+        log.warning(f"PDF report is {pages} pages, not 1 -- check the layout.")
+    log.info(f"PDF report written -> {pdf_path}")
+    return pdf_path
+
+
 def fmt_util(v: Optional[float]) -> str:
     if v is None or (isinstance(v, float) and np.isnan(v)):
         return "N/A"
@@ -1263,6 +1357,8 @@ def run(week: Optional[int] = None, use_llm: bool = USE_LLM_DEFAULT,
     title = f"{PUBLICATION_TITLE} - Week {week_num:02d}" if week_num else PUBLICATION_TITLE
     HTML_OUTPUT_PATH.write_text(render_document_html(html, title), encoding="utf-8")
     log.info(f"HTML report written -> {HTML_OUTPUT_PATH}")
+    export_pdf(HTML_OUTPUT_PATH, PDF_OUTPUT_PATH)
+    export_png(HTML_OUTPUT_PATH, PNG_OUTPUT_PATH)
 
     if publish:
         try:

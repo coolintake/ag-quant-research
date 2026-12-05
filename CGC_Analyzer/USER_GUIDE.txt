@@ -42,6 +42,8 @@ To publish to Ghost, put GHOST_API_URL and GHOST_ADMIN_API_KEY in .env.
 --------------------------------------------------------------------------
   - Dashboard: the browser opens at http://localhost:8501.
   - Weekly report: Outputs/weekly_pulse/weekly_pulse_report.html.
+    A one-page PDF copy is saved next to it: weekly_pulse_report.pdf.
+    An image for X/Twitter is saved there too: weekly_pulse_report.png.
     The report also goes to Ghost as a draft post. Review it, then publish.
   - Monthly workbook: Outputs/CGC_MonthlyEx_<date>.xlsx (units: kt).
     The yellow column is the month in progress.

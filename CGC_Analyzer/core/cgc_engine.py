@@ -384,8 +384,14 @@ def detect_and_fix_column_order(df: pd.DataFrame, year_label: Optional[str] = No
     """
     incoming_norm = [_norm(c) for c in df.columns]
 
-    if set(incoming_norm) == set(_CANON_NORM.keys()) and len(df.columns) == len(CANONICAL_COLUMNS):
-        rename = {orig: _CANON_NORM[n] for orig, n in zip(df.columns, incoming_norm)}
+    # Every canonical column present by name -> select those, ignore extras.
+    # CGC added a redundant 'cropyr' column (start year, e.g. 2026) beside
+    # crop_year in Nov 2026; named matching makes such additions harmless.
+    if set(_CANON_NORM) <= set(incoming_norm) and len(set(incoming_norm)) == len(incoming_norm):
+        extras = [orig for orig, n in zip(df.columns, incoming_norm) if n not in _CANON_NORM]
+        if extras:
+            logger.info("GSW CSV for %s has extra columns %s; ignoring them.", year_label or "unknown year", extras)
+        rename = {orig: _CANON_NORM[n] for orig, n in zip(df.columns, incoming_norm) if n in _CANON_NORM}
         return df.rename(columns=rename)[CANONICAL_COLUMNS]
 
     if len(df.columns) != len(CANONICAL_COLUMNS):

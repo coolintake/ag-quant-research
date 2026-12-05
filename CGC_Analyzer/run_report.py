@@ -110,7 +110,10 @@ def main(argv: list[str] | None = None) -> None:
     html = pulse.run(week=a.week, use_llm=pulse.USE_LLM_DEFAULT and not a.no_llm,
                      publish=a.publish, analytics=analytics)
 
-    print(f"\nDone.\n  Workbook: {workbook}\n  Report:   {html}")
+    lines = [f"  Workbook: {workbook}", f"  Report:   {html}"]
+    for label, path in (("PDF", pulse.PDF_OUTPUT_PATH), ("PNG", pulse.PNG_OUTPUT_PATH)):
+        lines.append(f"  {label + ':':<9} {path if path.exists() else 'skipped (see warning above)'}")
+    print("\nDone.\n" + "\n".join(lines))
 
 
 if __name__ == "__main__":
